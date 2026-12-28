@@ -1,0 +1,85 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Тег для публикации, например v0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Validate and publish release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Validate release
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo "[INFO] Release tag: $RELEASE_TAG"
+
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "[ERROR] Некорректный формат стабильного тега."
+              exit 1
+          fi
+
+          git fetch origin +refs/heads/main:refs/remotes/origin/main --tags
+
+          TAG_COMMIT="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
+          CHECKED_OUT_COMMIT="$(git rev-parse HEAD)"
+
+          if [[ "$TAG_COMMIT" != "$CHECKED_OUT_COMMIT" ]]; then
+              echo "[ERROR] Checkout не соответствует указанному тегу."
+              exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" origin/main; then
+              echo "[ERROR] Тег не относится к истории main."
+              exit 1
+          fi
+
+          if [[ ! -s bootstrap.sh ]]; then
+              echo "[ERROR] bootstrap.sh отсутствует или пуст."
+              exit 1
+          fi
+
+          bash -n bootstrap.sh
+
+          echo "[OK] Тег проверен."
+          echo "[OK] Тег относится к main."
+          echo "[OK] bootstrap.sh проверен."
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          gh release create "$RELEASE_TAG" bootstrap.sh \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "VPS Installer $RELEASE_TAG" \
+              --generate-notes \
+              --latest
+
+          echo "[OK] GitHub Release опубликован."
