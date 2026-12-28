@@ -1,0 +1,34 @@
+# Локальная конфигурация сервера
+/config/settings.conf
+/config/settings.conf.*
+
+# Публичный шаблон настроек разрешён
+!/config/settings.conf.example
+
+# Резервные копии и журналы
+/backups/
+/logs/
+
+# Резервные и временные файлы
+*.bak
+*.bak-*
+*.old
+*.orig
+*~
+*.swp
+*.tmp
+*.temp
+
+# Секреты и локальные переменные окружения
+.env
+.env.*
+!.env.example
+
+# Приватные ключи и сертификаты
+*.pem
+*.p12
+*.pfx
+
+# Локальные системные артефакты
+.DS_Store
+Thumbs.db
