@@ -34,8 +34,14 @@ mtproxyl_check_free_port() {
 
 mtproxyl_set_flag() {
     local key="$1"
+    local value="${2:-true}"
     local config="$CONFIG_FILE"
     local count
+
+    if [[ "$value" != "true" && "$value" != "false" ]]; then
+        log_error "Недопустимое значение флага: $value"
+        return 1
+    fi
 
     if [[ ! -f "$config" ]]; then
         log_error "Файл настроек не найден: $config"
@@ -49,19 +55,19 @@ mtproxyl_set_flag() {
         return 1
     fi
 
-    if grep -Fxq "${key}=\"true\"" "$config"; then
-        log_info "${key} уже установлен в true. Изменения не требуются."
+    if grep -Fxq "${key}=\"${value}\"" "$config"; then
+        log_info "${key} уже установлен в ${value}. Изменения не требуются."
         return 0
     fi
 
     backup_file "$config" || return 1
 
-    if ! sed -i "s/^${key}=.*/${key}=\"true\"/" "$config"; then
+    if ! sed -i "s/^${key}=.*/${key}=\"${value}\"/" "$config"; then
         log_error "Не удалось обновить ${key}."
         return 1
     fi
 
-    log_info "${key} установлен в true."
+    log_info "${key} установлен в ${value}."
 }
 
 mtproxyl_diagnostics() {
@@ -181,6 +187,7 @@ mtproxyl_install_core() {
     fi
 
     mtproxyl_preflight || return 1
+    check_public_dns_domain "$WEB_DOMAIN" || return 1
 
     echo
     echo "Параметры установки:"
@@ -240,6 +247,7 @@ mtproxyl_install_core() {
         --mode manager \
         --engine binary \
         --engine-version "$TELEMT_VERSION" \
+        --service-name standard \
         --proxy-mode web \
         --web yes \
         --front nginx \
@@ -422,6 +430,111 @@ mtproxyl_install_panel() {
     echo "[OK] Публикация через системный Nginx выполнена."
 }
 
+
+mtproxyl_uninstall() {
+    local cli="/usr/local/bin/mtproxyl"
+    local target
+    local uninstall_status
+
+    echo
+    echo "===== УДАЛЕНИЕ MTPROXYL ====="
+
+    if [[ ! -d "$MTPROXYL_INSTALL_DIR" ]] &&
+       [[ ! -L "$cli" ]]; then
+        log_warn "MTProxyL не обнаружен. Штатное удаление не требуется."
+        return 0
+    fi
+
+    if [[ ! -x "$cli" ]]; then
+        log_error "Штатная команда MTProxyL отсутствует или недоступна: $cli"
+        log_error "Автоматическое удаление невозможно."
+        return 1
+    fi
+
+    target=$(readlink -f "$cli" 2>/dev/null) || {
+        log_error "Не удалось определить путь штатного установщика."
+        return 1
+    }
+
+    if [[ "$target" != "$MTPROXYL_INSTALL_DIR/mtproxyl.sh" ]]; then
+        log_error "Путь штатной команды не совпадает с ожидаемым."
+        echo "Ожидается: $MTPROXYL_INSTALL_DIR/mtproxyl.sh"
+        echo "Обнаружено: $target"
+        return 1
+    fi
+
+    if [[ ! -x "$target" ]]; then
+        log_error "Файл штатного установщика не исполняемый: $target"
+        return 1
+    fi
+
+    echo
+    echo "Будет запущено штатное удаление MTProxyL."
+    echo "Установщик самостоятельно запросит решения по дополнительным компонентам."
+    echo
+    echo "Системные Nginx, HAProxy, Certbot и самостоятельный AWG"
+    echo "не являются целью нашего установщика VPS Installer."
+    echo
+
+    if ! confirm_action "Продолжить удаление MTProxyL?"; then
+        log_info "Удаление MTProxyL отменено."
+        return 0
+    fi
+
+    echo
+    log_info "Запуск штатного деинсталлятора MTProxyL..."
+
+    "$cli" uninstall
+    uninstall_status=$?
+
+    echo
+    echo "===== ПРОВЕРКА РЕЗУЛЬТАТА ====="
+
+    if [[ -d "$MTPROXYL_INSTALL_DIR" || -L "$cli" ]]; then
+        log_error "Удаление MTProxyL не завершено."
+        echo "Код возврата штатного деинсталлятора: $uninstall_status"
+
+        [[ -d "$MTPROXYL_INSTALL_DIR" ]] &&
+            echo "[WARN] Остался каталог: $MTPROXYL_INSTALL_DIR"
+
+        [[ -L "$cli" ]] &&
+            echo "[WARN] Осталась ссылка: $cli"
+
+        log_warn "Флаги установки оставлены без изменений."
+        return 1
+    fi
+
+    if [[ "$uninstall_status" != "0" ]]; then
+        log_error "Штатный деинсталлятор завершился с кодом $uninstall_status."
+        log_warn "Основные файлы могли быть удалены не полностью."
+        log_warn "Флаги установки оставлены без изменений."
+        return 1
+    fi
+
+    log_info "Основные файлы MTProxyL удалены."
+
+    if ! mtproxyl_set_flag INSTALL_MTPROXYL false; then
+        log_error "Не удалось сбросить флаг INSTALL_MTPROXYL."
+        return 1
+    fi
+
+    if [[ ! -e "$MTPROXYL_PANEL_BINARY" &&
+          ! -L "$MTPROXYL_PANEL_BINARY" &&
+          ! -f "$MTPROXYL_PANEL_CONFIG" ]]; then
+        if ! mtproxyl_set_flag INSTALL_MTPROXYL_PANEL false; then
+            log_error "Не удалось сбросить флаг INSTALL_MTPROXYL_PANEL."
+            return 1
+        fi
+    else
+        log_warn "MTProxyL-Panel обнаружена после удаления."
+        log_warn "Её флаг сохранён: INSTALL_MTPROXYL_PANEL."
+    fi
+
+    echo
+    log_info "Проверка удаления MTProxyL завершена."
+    return 0
+}
+
 mtproxyl_module() {
     local choice
 
@@ -433,6 +546,7 @@ mtproxyl_module() {
         echo "1. Диагностика"
         echo "2. Установка MTProxyL + Telemt"
         echo "3. Установка MTProxyL-Panel"
+        echo "4. Удаление MTProxyL"
         echo "0. Вернуться в главное меню"
         echo "================================"
 
@@ -457,6 +571,14 @@ mtproxyl_module() {
                     pause_screen
                 else
                     log_error "Операция установки панели завершилась с ошибкой."
+                    pause_screen
+                fi
+                ;;
+            4)
+                if mtproxyl_uninstall; then
+                    pause_screen
+                else
+                    log_error "Операция удаления MTProxyL завершилась с ошибкой."
                     pause_screen
                 fi
                 ;;

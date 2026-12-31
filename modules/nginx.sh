@@ -345,6 +345,8 @@ nginx_configure_https() {
     local panel_begin_count
     local panel_end_count
 
+    check_public_dns_domain "$MAIN_DOMAIN" || return 1
+
     # Пути к сертификату и приватному ключу основного домена.
     cert_file="/etc/letsencrypt/live/${MAIN_DOMAIN}/fullchain.pem"
     key_file="/etc/letsencrypt/live/${MAIN_DOMAIN}/privkey.pem"

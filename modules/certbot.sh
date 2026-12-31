@@ -153,14 +153,8 @@ CERTBOT_WEBROOT="/var/www/mtproxyl-selfmask"
 
 certbot_check_domain() {
     local domain="$1"
-    local server_ip
-    local resolved_ip
-    local dns_output
     local label
-    local octet
     local label_count=0
-    local found=false
-    local -a octets=()
 
     echo
     echo "===== ПРОВЕРКА ДОМЕНА: $domain ====="
@@ -204,7 +198,7 @@ certbot_check_domain() {
         return 1
     fi
 
-    for cmd in certbot systemctl ss grep curl getent awk sort; do
+    for cmd in certbot systemctl ss grep; do
         if ! command -v "$cmd" >/dev/null 2>&1; then
             log_error "Не найдена необходимая команда: $cmd"
             return 1
@@ -226,51 +220,10 @@ certbot_check_domain() {
         return 1
     fi
 
-    server_ip=$(curl -4 -fsS --max-time 10 https://api.ipify.org) || {
-        log_error "Не удалось определить внешний IPv4 сервера."
-        return 1
-    }
+    check_public_dns_domain "$domain" || return 1
 
-    if [[ ! "$server_ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        log_error "Сервис определения IP вернул некорректный IPv4: $server_ip"
-        return 1
-    fi
 
-    IFS='.' read -r -a octets <<< "$server_ip"
-
-    if [[ ${#octets[@]} -ne 4 ]]; then
-        log_error "Некорректный внешний IPv4: $server_ip"
-        return 1
-    fi
-
-    for octet in "${octets[@]}"; do
-        if [[ ! "$octet" =~ ^[0-9]{1,3}$ ]] || (( 10#$octet > 255 )); then
-            log_error "Некорректный внешний IPv4: $server_ip"
-            return 1
-        fi
-    done
-
-    dns_output=$(getent ahostsv4 "$domain") || {
-        log_error "Не удалось получить DNS-ответ для $domain."
-        return 1
-    }
-
-    while read -r resolved_ip; do
-        [[ -z "$resolved_ip" ]] && continue
-        found=true
-
-        if [[ "$resolved_ip" != "$server_ip" ]]; then
-            log_error "DNS $domain указывает на $resolved_ip, а сервер имеет IP $server_ip."
-            return 1
-        fi
-    done < <(printf '%s\n' "$dns_output" | awk '{print $1}' | sort -u)
-
-    if [[ "$found" != true ]]; then
-        log_error "DNS-запись домена $domain не найдена."
-        return 1
-    fi
-
-    echo "[OK] DNS указывает на $server_ip."
+    echo "[OK] DNS домена проверен."
     echo "[OK] ACME webroot существует."
     echo "[OK] Nginx MTProxyL работает."
     echo "[OK] Порт 80 прослушивается."

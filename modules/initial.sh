@@ -215,47 +215,114 @@ install_midnight_commander() {
     return 1
 }
 
-# Меню начальной настройки
+# Единый реестр начальной настройки.
+initial_setup_registry() {
+    INITIAL_SETUP_LABELS=(
+        "Настроить русскую локаль"
+        "Настроить общую историю Bash и MC"
+        "Установить Midnight Commander"
+    )
+
+    INITIAL_SETUP_ACTIONS=(
+        configure_locale
+        configure_bash_history
+        install_midnight_commander
+    )
+}
+
+# Пакетное выполнение начальной настройки.
+# Используется как меню, так и комплексной установкой.
+initial_setup_all() {
+    local index
+    local failed=0
+
+    initial_setup_registry
+
+    if [[ "${#INITIAL_SETUP_LABELS[@]}" -ne "${#INITIAL_SETUP_ACTIONS[@]}" ]]; then
+        echo "[ERROR] Реестр начальной настройки повреждён: количество названий и действий не совпадает."
+        return 1
+    fi
+
+    echo
+    echo "===== ВЫПОЛНЕНИЕ ВСЕХ ПУНКТОВ НАЧАЛЬНОЙ НАСТРОЙКИ ====="
+
+    for index in "${!INITIAL_SETUP_ACTIONS[@]}"; do
+        echo
+        echo "===== ${INITIAL_SETUP_LABELS[$index]} ====="
+
+        if "${INITIAL_SETUP_ACTIONS[$index]}"; then
+            echo "[OK] Пункт выполнен."
+        else
+            echo "[ERROR] Пункт завершился с ошибкой."
+            failed=1
+        fi
+    done
+
+    echo
+    if (( failed == 0 )); then
+        echo "[OK] Все пункты начальной настройки выполнены."
+    else
+        echo "[WARN] Начальная настройка завершена с ошибками."
+    fi
+
+    return "$failed"
+}
+
+# Меню начальной настройки.
 initial_setup_module() {
+    local choice
+    local index
+    local menu_number
+    local all_number
+    local matched
+
+    initial_setup_registry
+
     while true; do
         echo
         echo "================================"
         echo "       НАЧАЛЬНАЯ НАСТРОЙКА"
         echo "================================"
-        echo "1. Настроить русскую локаль"
-        echo "2. Настроить общую историю Bash и MC"
-        echo "3. Выполнить обе настройки"
-        echo "4. Установить Midnight Commander"
+
+        for index in "${!INITIAL_SETUP_LABELS[@]}"; do
+            menu_number=$((index + 1))
+            echo "${menu_number}. ${INITIAL_SETUP_LABELS[$index]}"
+        done
+
+        all_number=$((${#INITIAL_SETUP_ACTIONS[@]} + 1))
+
+        echo "${all_number}. Выполнить все пункты"
         echo "0. Вернуться назад"
         echo "================================"
 
         read_menu_choice "Выбери действие: "
         choice="$MENU_CHOICE"
 
-        case "$choice" in
-            1)
-                configure_locale
+        if [[ "$choice" == "0" ]]; then
+            return 0
+        fi
+
+        if [[ "$choice" == "$all_number" ]]; then
+            initial_setup_all
+            pause_screen
+            continue
+        fi
+
+        matched=0
+
+        for index in "${!INITIAL_SETUP_ACTIONS[@]}"; do
+            menu_number=$((index + 1))
+
+            if [[ "$choice" == "$menu_number" ]]; then
+                matched=1
+                "${INITIAL_SETUP_ACTIONS[$index]}"
                 pause_screen
-                ;;
-            2)
-                configure_bash_history
-                pause_screen
-                ;;
-            3)
-                configure_locale &&
-                    configure_bash_history
-                pause_screen
-                ;;
-            4)
-                install_midnight_commander
-                pause_screen
-                ;;
-            0)
-                return
-                ;;
-            *)
-                echo "Неверный пункт меню."
-                ;;
-        esac
+                break
+            fi
+        done
+
+        if (( matched == 0 )); then
+            echo "Неверный пункт меню."
+        fi
     done
 }

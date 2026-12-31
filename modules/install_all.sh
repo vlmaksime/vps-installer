@@ -55,6 +55,8 @@ install_all_stage() {
     local ready_function="$2"
     local action_function="$3"
     local action_rc=0
+    local ready_timeout="${4:-0}"
+    local ready_elapsed=0
 
     echo
     echo "=================================================="
@@ -73,6 +75,19 @@ install_all_stage() {
         action_rc=0
     else
         action_rc=$?
+    fi
+
+    if (( ready_timeout > 0 )); then
+        echo "[INFO] Ожидание готовности компонента (до ${ready_timeout} сек.)."
+
+        while ! "$ready_function"; do
+            if (( ready_elapsed >= ready_timeout )); then
+                break
+            fi
+
+            sleep 1
+            ((ready_elapsed += 1))
+        done
     fi
 
     if "$ready_function"; then
@@ -144,7 +159,7 @@ install_all_mtproxyl_ready() {
     [[ -x "$MTPROXYL_INSTALL_DIR/mtproxyl.sh" ]] || return 1
     command -v mtproxyl >/dev/null 2>&1 || return 1
 
-    install_all_service_ready meshguardd.service || return 1
+    install_all_service_ready mtproxyl-telemt.service || return 1
     install_all_service_ready mtproxyl-pq-nginx.service || return 1
 
     install_all_listener_ready "127.0.0.1:${TELEMT_WEB_PORT}" || return 1
@@ -335,6 +350,7 @@ install_all() {
 
     # Загружаем определения функций и параметры всех модулей.
     for module in \
+        initial \
         nginx \
         mtproxyl \
         certbot \
@@ -362,7 +378,17 @@ install_all() {
         return 0
     fi
 
-    # 1. Системный Nginx.
+    # 1. Начальная настройка системы.
+    # Ошибки отдельных пунктов фиксируются, но не прерывают
+    # установку остальных компонентов.
+    if initial_setup_all; then
+        echo "[OK] Начальная настройка завершена."
+    else
+        echo "[WARN] Начальная настройка завершилась с ошибками."
+        echo "[WARN] Комплексная установка будет продолжена."
+    fi
+
+    # 2. Системный Nginx.
     install_all_stage \
         "Установка Nginx" \
         install_all_nginx_ready \
@@ -372,7 +398,8 @@ install_all() {
     install_all_stage \
         "Установка MTProxyL + Telemt" \
         install_all_mtproxyl_ready \
-        mtproxyl_install_core || return 1
+        mtproxyl_install_core \
+        30 || return 1
 
     # 3. Certbot.
     install_all_stage \

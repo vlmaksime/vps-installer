@@ -157,6 +157,9 @@ configure_domains() {
 
     if ! grep -Fxq "MAIN_DOMAIN=\"$MAIN_DOMAIN\"" "$CONFIG_FILE" ||
        ! grep -Fxq "WEB_DOMAIN=\"$WEB_DOMAIN\"" "$CONFIG_FILE"; then
+        check_public_dns_domain "$MAIN_DOMAIN" || return 1
+        check_public_dns_domain "$WEB_DOMAIN" || return 1
+
         save_domains "$MAIN_DOMAIN" "$WEB_DOMAIN" || return 1
     fi
 
@@ -210,6 +213,9 @@ change_domain() {
         echo "Изменение отменено."
         return 0
     fi
+
+    check_public_dns_domain "$new_domain" || return 1
+    check_public_dns_domain "$new_web_domain" || return 1
 
     save_domains "$new_domain" "$new_web_domain" || return 1
 
